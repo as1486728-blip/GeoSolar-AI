@@ -305,7 +305,7 @@ else:
     
     # 1. Google Satellite Hybrid Layer
     folium.TileLayer(
-        tiles='http://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+        tiles='https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
         attr='Google',
         name='Google Satellite Hybrid',
         overlay=False,
@@ -314,7 +314,7 @@ else:
 
     # 2. Google Terrain Layer
     folium.TileLayer(
-        tiles='http://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}',
+        tiles='https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}',
         attr='Google',
         name='Google Terrain',
         overlay=False,
@@ -323,7 +323,7 @@ else:
 
     # 3. Google Streets Layer
     folium.TileLayer(
-        tiles='http://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+        tiles='https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
         attr='Google',
         name='Google Streets',
         overlay=False,
@@ -424,7 +424,7 @@ else:
     m.add_child(draw)
 
     # Render map
-    st_data = st_folium(m, width="stretch", height=500, returned_objects=["last_active_drawing", "last_clicked"], key="solar_map")
+    st_data = st_folium(m, use_container_width=True, height=500, returned_objects=["last_active_drawing", "last_clicked"], key="solar_map")
         
     # Extract data from drawn polygon or clicked point
     if st_data and st_data.get("last_active_drawing"):
