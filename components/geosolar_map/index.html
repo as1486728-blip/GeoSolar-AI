@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GeoSolar AI Interactive Map</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 560px;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+    }
+    #map-wrap {
+      position: relative;
+      width: 100%;
+      height: 560px;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+      background: #1e293b;
+    }
+
+    /* Top-left drawing toolbar */
+    .gs-toolbar {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 1000;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-width: calc(100% - 110px);
+    }
+    .gs-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(15, 23, 42, 0.88);
+      color: #f8fafc;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      padding: 7px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+      user-select: none;
+      white-space: nowrap;
+    }
+    .gs-btn:hover { background: rgba(30, 41, 59, 0.96); border-color: #fbbf24; }
+    .gs-btn:active { transform: translateY(1px); }
+    .gs-btn.active {
+      background: #f59e0b;
+      color: #0f172a;
+      border-color: #fde68a;
+    }
+    .gs-btn.finish {
+      background: #10b981;
+      color: #052e16;
+      border-color: #6ee7b7;
+    }
+    .gs-btn.finish:hover { background: #34d399; }
+    .gs-btn.danger {
+      background: rgba(127, 29, 29, 0.88);
+      border-color: rgba(248, 113, 113, 0.5);
+      color: #fee2e2;
+    }
+    .gs-btn.danger:hover { background: rgba(185, 28, 28, 0.96); }
+    .gs-hidden { display: none !important; }
+
+    /* Instruction pill */
+    .gs-hint {
+      position: absolute;
+      top: 56px;
+      left: 12px;
+      z-index: 1000;
+      background: rgba(15, 23, 42, 0.86);
+      color: #fde68a;
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      backdrop-filter: blur(8px);
+      padding: 5px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 500;
+      pointer-events: none;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      max-width: calc(100% - 110px);
+    }
+
+    /* Bottom-left instant readout card */
+    .gs-hud {
+      position: absolute;
+      bottom: 24px;
+      left: 12px;
+      z-index: 1000;
+      background: rgba(15, 23, 42, 0.92);
+      color: #f8fafc;
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-radius: 11px;
+      padding: 10px 14px;
+      min-width: 240px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+    }
+    .gs-hud-label {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #fbbf24;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .gs-hud-main {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .gs-hud-kw {
+      font-size: 20px;
+      font-weight: 800;
+      color: #4ade80;
+    }
+    .gs-hud-area {
+      font-size: 14px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .gs-hud-sub {
+      margin-top: 3px;
+      font-size: 11.5px;
+      color: #cbd5e1;
+    }
+
+    /* Top-right utility buttons */
+    .gs-right-tools {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: flex-end;
+    }
+    .gs-icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(15, 23, 42, 0.88);
+      color: #f8fafc;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+    .gs-icon-btn:hover { background: rgba(30, 41, 59, 0.96); border-color: #fbbf24; }
+    .gs-layer-select {
+      background: rgba(15, 23, 42, 0.88);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 8px;
+      padding: 5px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Roof area label pill */
+    .gs-shape-label {
+      background: rgba(15, 23, 42, 0.9) !important;
+      color: #fef08a !important;
+      border: 1px solid #f59e0b !important;
+      border-radius: 6px !important;
+      padding: 2px 6px !important;
+      font-size: 11px !important;
+      font-weight: 700 !important;
+      white-space: nowrap !important;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45) !important;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    /* Draggable corner handle */
+    .gs-vertex {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2.5px solid #f59e0b;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+      cursor: grab;
+    }
+    .gs-vertex.first {
+      background: #10b981;
+      border-color: #ffffff;
+      width: 14px;
+      height: 14px;
+    }
+
+    /* Drawing crosshair */
+    .gs-crosshair, .gs-crosshair .leaflet-interactive {
+      cursor: crosshair !important;
+    }
+
+    /* Compact Leaflet attribution & scale */
+    .leaflet-control-attribution {
+      font-size: 10px !important;
+      background: rgba(15, 23, 42, 0.65) !important;
+      color: #cbd5e1 !important;
+    }
+    .leaflet-control-attribution a { color: #93c5fd !important; }
+    .leaflet-control-scale-line {
+      background: rgba(15, 23, 42, 0.78) !important;
+      color: #f8fafc !important;
+      border-color: rgba(255, 255, 255, 0.6) !important;
+      font-size: 10px !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="map-wrap">
+    <div id="map"></div>
+
+    <div class="gs-toolbar">
+      <button id="btn-polygon" class="gs-btn" type="button" title="Click roof corners to trace exact shape">⬟ Polygon</button>
+      <button id="btn-rect" class="gs-btn" type="button" title="Click two opposite corners or drag a rectangle">▭ Rectangle</button>
+      <button id="btn-circle" class="gs-btn" type="button" title="Click center then edge, or drag radius">○ Circle</button>
+      <button id="btn-finish" class="gs-btn finish gs-hidden" type="button">✓ Finish</button>
+      <button id="btn-undo" class="gs-btn gs-hidden" type="button">↩ Undo</button>
+      <button id="btn-cancel" class="gs-btn gs-hidden" type="button">✕ Cancel</button>
+      <button id="btn-clear" class="gs-btn danger gs-hidden" type="button">🗑 Clear All</button>
+    </div>
+
+    <div id="gs-hint" class="gs-hint gs-hidden"></div>
+
+    <div class="gs-right-tools">
+      <button id="btn-zoom-in" class="gs-icon-btn" type="button" title="Zoom in">+</button>
+      <button id="btn-zoom-out" class="gs-icon-btn" type="button" title="Zoom out">−</button>
+      <button id="btn-gps" class="gs-icon-btn" type="button" title="Center on my GPS location">⌖</button>
+      <button id="btn-fs" class="gs-icon-btn" type="button" title="Toggle fullscreen">⛶</button>
+      <select id="layer-select" class="gs-layer-select" title="Map layer">
+        <option value="satellite">Satellite</option>
+        <option value="streets">Streets</option>
+        <option value="terrain">Terrain</option>
+        <option value="osm">OSM</option>
+      </select>
+    </div>
+
+    <div id="gs-hud" class="gs-hud">
+      <div id="hud-label" class="gs-hud-label">Reference · 3 kW = 220 sq.ft</div>
+      <div class="gs-hud-main">
+        <span id="hud-kw" class="gs-hud-kw">3.00 kW</span>
+        <span id="hud-area" class="gs-hud-area">220.00 sq.ft</span>
+      </div>
+      <div id="hud-sub" class="gs-hud-sub">20.44 sq.m · Select Polygon, Rectangle, or Circle to trace your roof</div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    (function () {
+      // --- Exact WGS84 constants (matches utils.py identically) ---
+      const SQFT_PER_SQM = 1.0 / (0.3048 * 0.3048);
+      const KW_PER_SQFT = 3.0 / 220.0;
+      const REF_SQFT = 220.0;
+      const WGS84_A = 6378137.0;
+      const WGS84_F = 1.0 / 298.257223563;
+      const WGS84_E2 = WGS84_F * (2.0 - WGS84_F);
+      const WGS84_E = Math.sqrt(WGS84_E2);
+      const WGS84_QP = (1.0 - WGS84_E2) * (
+        1.0 / (1.0 - WGS84_E2) -
+        (0.5 / WGS84_E) * Math.log((1.0 - WGS84_E) / (1.0 + WGS84_E))
+      );
+      const WGS84_RQ2 = (WGS84_A * WGS84_A) * (WGS84_QP / 2.0);
+
+      function sinAuthalic(latRad) {
+        const clamped = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, latRad));
+        const s = Math.sin(clamped);
+        const es = WGS84_E * s;
+        const q = (1.0 - WGS84_E2) * (
+          s / (1.0 - es * es) -
+          (0.5 / WGS84_E) * Math.log((1.0 - es) / (1.0 + es))
+        );
+        return Math.max(-1.0, Math.min(1.0, q / WGS84_QP));
+      }
+
+      function ringAreaSqm(latLngs) {
+        if (!latLngs || latLngs.length < 3) return 0;
+        const pts = latLngs.map((p) => [p.lng, p.lat]);
+        const first = pts[0];
+        const last = pts[pts.length - 1];
+        if (first[0] !== last[0] || first[1] !== last[1]) pts.push([first[0], first[1]]);
+        const sRef = sinAuthalic((pts[0][1] * Math.PI) / 180.0);
+        let total = 0;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const lon1 = (pts[i][0] * Math.PI) / 180.0;
+          const lat1 = (pts[i][1] * Math.PI) / 180.0;
+          const lon2 = (pts[i + 1][0] * Math.PI) / 180.0;
+          const lat2 = (pts[i + 1][1] * Math.PI) / 180.0;
+          const dlon = (((lon2 - lon1 + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+          total += dlon * ((sinAuthalic(lat1) - sRef) + (sinAuthalic(lat2) - sRef));
+        }
+        return Math.abs((total * WGS84_RQ2) / 2.0);
+      }
+
+      function fmtNum(n, digits = 2) {
+        return Number(n).toLocaleString("en-IN", {
+          minimumFractionDigits: digits,
+          maximumFractionDigits: digits,
+        });
+      }
+
+      function calcKw(sqft) {
+        return Math.round(sqft * KW_PER_SQFT * 100) / 100;
+      }
+
+      function practicalKw(kw) {
+        if (kw >= 1.0) return `${Math.floor(kw)} kW`;
+        return `${(Math.floor(kw * 2) / 2).toFixed(1)} kW`;
+      }
+
+      // --- Streamlit Component v1 messaging ---
+      function sendToStreamlit(type, extra) {
+        window.parent.postMessage(
+          Object.assign({ isStreamlitMessage: true, type }, extra || {}),
+          "*"
+        );
+      }
+      function setFrameHeight(h) {
+        sendToStreamlit("streamlit:setFrameHeight", { height: h });
+      }
+      function setComponentValue(value) {
+        sendToStreamlit("streamlit:setComponentValue", { dataType: "json", value });
+      }
+
+      // --- Initialize Leaflet map ---
+      const mapEl = document.getElementById("map");
+      const wrapEl = document.getElementById("map-wrap");
+      const map = L.map("map", {
+        center: [26.2183, 78.1828],
+        zoom: 17,
+        maxZoom: 22,
+        zoomControl: false,
+        doubleClickZoom: false,
+      });
+      L.control.scale({ position: "bottomright", imperial: true, metric: true }).addTo(map);
+
+      const baseLayers = {
+        satellite: L.tileLayer("https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}", {
+          attribution: "Google",
+          maxNativeZoom: 20,
+          maxZoom: 22,
+        }),
+        streets: L.tileLayer("https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}", {
+          attribution: "Google",
+          maxNativeZoom: 20,
+          maxZoom: 22,
+        }),
+        terrain: L.tileLayer("https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}", {
+          attribution: "Google",
+          maxNativeZoom: 20,
+          maxZoom: 22,
+        }),
+        osm: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          attribution: "&copy; OpenStreetMap",
+          maxNativeZoom: 19,
+          maxZoom: 22,
+        }),
+      };
+      let activeLayer = baseLayers.satellite.addTo(map);
+
+      // Pure inline-SVG pin (zero external image requests -> no ERR_BLOCKED_BY_ORB)
+      function makePinIcon(color) {
+        return L.divIcon({
+          className: "",
+          iconSize: [28, 38],
+          iconAnchor: [14, 36],
+          html: `<svg width="28" height="38" viewBox="0 0 28 38" xmlns="http://www.w3.org/2000/svg">
+            <path d="M14 1C6.8 1 1 6.8 1 14c0 9.6 13 22.8 13 22.8S27 23.6 27 14C27 6.8 21.2 1 14 1z" fill="${color}" stroke="#ffffff" stroke-width="2"/>
+            <circle cx="14" cy="14" r="5" fill="#ffffff"/>
+          </svg>`,
+        });
+      }
+
+      const siteMarker = L.marker([26.2183, 78.1828], { icon: makePinIcon("#ef4444") })
+        .addTo(map)
+        .bindPopup("Selected Location");
+
+      const SHAPE_STYLE = {
+        color: "#f59e0b",
+        fillColor: "#fbbf24",
+        fillOpacity: 0.34,
+        weight: 2.5,
+      };
+      const PREVIEW_STYLE = {
+        color: "#38bdf8",
+        fillColor: "#38bdf8",
+        fillOpacity: 0.22,
+        weight: 2,
+        dashArray: "6,4",
+      };
+
+      // --- Overlay groups ---
+      let heatLayer = null;
+      let heatKey = "";
+      let windGroup = L.layerGroup().addTo(map);
+      let windKey = "";
+      let heatScriptLoading = null;
+
+      function ensureHeatPlugin() {
+        if (typeof L.heatLayer === "function") return Promise.resolve();
+        if (heatScriptLoading) return heatScriptLoading;
+        heatScriptLoading = new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "https://cdn.jsdelivr.net/gh/python-visualization/folium@main/folium/templates/leaflet_heat.min.js";
+          s.onload = resolve;
+          s.onerror = reject;
+          document.head.appendChild(s);
+        });
+        return heatScriptLoading;
+      }
+
+      function updateOverlays(args) {
+        // Solar Heatmap
+        const hd = args.heatmap || [];
+        const newHeatKey = hd.length ? `${hd.length}:${hd[0][0]},${hd[0][1]}` : "";
+        if (newHeatKey !== heatKey) {
+          heatKey = newHeatKey;
+          if (heatLayer) { map.removeLayer(heatLayer); heatLayer = null; }
+          if (hd.length) {
+            ensureHeatPlugin().then(() => {
+              if (heatKey !== newHeatKey) return;
+              heatLayer = L.heatLayer(hd, {
+                minOpacity: 0.12, blur: 25, maxZoom: 10, radius: 30,
+                gradient: { 0.2: "blue", 0.5: "lime", 0.8: "yellow", 1.0: "red" },
+              }).addTo(map);
+            }).catch(() => {});
+          }
+        }
+        // Wind Sites
+        const ws = args.wind_sites || [];
+        const newWindKey = ws.length ? `${ws.length}:${ws[0].lat},${ws[0].lon}` : "";
+        if (newWindKey !== windKey) {
+          windKey = newWindKey;
+          windGroup.clearLayers();
+          ws.forEach((site) => {
+            const ws80 = site.ws80 || 0;
+            const hist = site.hist_avg || 0;
+            let color = "#94a3b8", status = "Sub-optimal Potential";
+            if (ws80 >= 25 || hist >= 25) { color = "#14532d"; status = "Excellent Potential"; }
+            else if (ws80 >= 18 || hist >= 18) { color = "#22c55e"; status = "Good Potential"; }
+            else if (ws80 >= 12 || hist >= 12) { color = "#f97316"; status = "Moderate Potential"; }
+            L.circleMarker([site.lat, site.lon], {
+              radius: 7, fillColor: color, color: "#fff", weight: 1.5, fillOpacity: 0.9,
+            })
+              .bindPopup(`<b>Wind: ${status}</b><br>5-Yr Hist Avg (10m): ${hist} km/h<br>Live 80m: ${ws80} km/h<br>Live 10m: ${site.ws10 || 0} km/h`)
+              .addTo(windGroup);
+          });
+        }
+      }
+
+      // --- State & Drawing Engine ---
+      const shapesGroup = L.layerGroup().addTo(map);
+      const tempGroup = L.layerGroup().addTo(map);
+      const shapes = []; // { id, kind, layer, labelMarker, handles[], latlngs?, center?, radius? }
+      let mode = null; // null | 'polygon' | 'rect' | 'circle'
+      let draftPts = [];
+      let dragStart = null;
+      let pointerMoved = false;
+      let previewLayer = null;
+      let tempLine = null;
+      let tempDots = [];
+      let shapeSeq = 0;
+      let actionId = 0;
+      let lastLocationKey = "";
+      let refSqft = REF_SQFT;
+
+      const btnPoly = document.getElementById("btn-polygon");
+      const btnRect = document.getElementById("btn-rect");
+      const btnCircle = document.getElementById("btn-circle");
+      const btnFinish = document.getElementById("btn-finish");
+      const btnUndo = document.getElementById("btn-undo");
+      const btnCancel = document.getElementById("btn-cancel");
+      const btnClear = document.getElementById("btn-clear");
+      const hintEl = document.getElementById("gs-hint");
+      const hudLabel = document.getElementById("hud-label");
+      const hudKw = document.getElementById("hud-kw");
+      const hudArea = document.getElementById("hud-area");
+      const hudSub = document.getElementById("hud-sub");
+
+      function updateToolbar() {
+        btnPoly.classList.toggle("active", mode === "polygon");
+        btnRect.classList.toggle("active", mode === "rect");
+        btnCircle.classList.toggle("active", mode === "circle");
+        btnFinish.classList.toggle("gs-hidden", !(mode === "polygon" && draftPts.length >= 3));
+        btnCancel.classList.toggle("gs-hidden", mode === null);
+        btnUndo.classList.toggle("gs-hidden", mode === "polygon" ? draftPts.length === 0 : shapes.length === 0);
+        btnClear.classList.toggle("gs-hidden", shapes.length === 0);
+        mapEl.classList.toggle("gs-crosshair", mode !== null);
+
+        if (mode === "polygon") {
+          hintEl.classList.remove("gs-hidden");
+          hintEl.textContent = draftPts.length < 3
+            ? `Click roof corners (${draftPts.length}/3+ points placed)`
+            : `Click more corners, click the green start dot, or press "✓ Finish"`;
+        } else if (mode === "rect") {
+          hintEl.classList.remove("gs-hidden");
+          hintEl.textContent = dragStart
+            ? "Move to opposite corner and click (or release) to finish rectangle"
+            : "Click first corner & second corner (or drag) over your roof";
+        } else if (mode === "circle") {
+          hintEl.classList.remove("gs-hidden");
+          hintEl.textContent = dragStart
+            ? "Move outward and click (or release) to set circle radius"
+            : "Click center & edge (or drag) to draw a circular area";
+        } else {
+          hintEl.classList.add("gs-hidden");
+        }
+      }
+
+      function shapeAreaSqm(s) {
+        if (s.kind === "circle") return Math.PI * s.radius * s.radius;
+        return ringAreaSqm(s.latlngs);
+      }
+
+      function shapeCentroid(s) {
+        if (s.kind === "circle") return s.center;
+        const pts = s.latlngs;
+        if (!pts.length) return map.getCenter();
+        let lat = 0, lng = 0;
+        for (const p of pts) { lat += p.lat; lng += p.lng; }
+        return L.latLng(lat / pts.length, lng / pts.length);
+      }
+
+      function shapeToGeoJSON(s) {
+        if (s.kind === "circle") {
+          return {
+            type: "Feature",
+            properties: { radius: s.radius, shape: "circle" },
+            geometry: { type: "Point", coordinates: [s.center.lng, s.center.lat] },
+          };
+        }
+        const coords = s.latlngs.map((p) => [p.lng, p.lat]);
+        coords.push([s.latlngs[0].lng, s.latlngs[0].lat]);
+        return {
+          type: "Feature",
+          properties: { shape: s.kind },
+          geometry: { type: "Polygon", coordinates: [coords] },
+        };
+      }
+
+      function makeLabelHtml(areaSqm) {
+        const sqft = areaSqm * SQFT_PER_SQM;
+        const kw = calcKw(sqft);
+        return `${fmtNum(sqft, 0)} sq.ft · ${kw.toFixed(2)} kW`;
+      }
+
+      function updateHud(previewSqm) {
+        if (previewSqm && previewSqm > 0) {
+          const baseSqm = shapes.reduce((acc, s) => acc + shapeAreaSqm(s), 0);
+          const totalSqm = baseSqm + previewSqm;
+          const totalSqft = totalSqm * SQFT_PER_SQM;
+          const pSqft = previewSqm * SQFT_PER_SQM;
+          const kw = calcKw(totalSqft);
+          hudLabel.textContent = shapes.length ? `Live Preview (+${fmtNum(pSqft, 0)} sq.ft)` : "Live Preview (Drawing...)";
+          hudKw.textContent = `${kw.toFixed(2)} kW`;
+          hudArea.textContent = `${fmtNum(totalSqft)} sq.ft`;
+          hudSub.textContent = `${fmtNum(totalSqm)} sq.m · Standard: ${practicalKw(kw)} (3 kW = 220 sq.ft)`;
+          return;
+        }
+        if (shapes.length === 0) {
+          const rKw = calcKw(refSqft);
+          hudLabel.textContent = "Reference · 3 kW = 220 sq.ft";
+          hudKw.textContent = `${rKw.toFixed(2)} kW`;
+          hudArea.textContent = `${fmtNum(refSqft)} sq.ft`;
+          hudSub.textContent = `${fmtNum(refSqft / SQFT_PER_SQM)} sq.m · Draw Polygon, Rectangle, or Circle on your roof`;
+          return;
+        }
+        const totalSqm = shapes.reduce((acc, s) => acc + shapeAreaSqm(s), 0);
+        const totalSqft = totalSqm * SQFT_PER_SQM;
+        const kw = calcKw(totalSqft);
+        const sec = shapes.length > 1 ? ` · ${shapes.length} roof sections` : "";
+        hudLabel.textContent = `Total Selected Roof Area${sec}`;
+        hudKw.textContent = `${kw.toFixed(2)} kW`;
+        hudArea.textContent = `${fmtNum(totalSqft)} sq.ft`;
+        hudSub.textContent = `${fmtNum(totalSqm)} sq.m · Standard: ${practicalKw(kw)} (drag dots to fine-tune)`;
+      }
+
+      function emitToStreamlit() {
+        actionId += 1;
+        const features = shapes.map(shapeToGeoJSON);
+        const totalSqm = shapes.reduce((acc, s) => acc + shapeAreaSqm(s), 0);
+        let centroid = null;
+        if (totalSqm > 0) {
+          let wLat = 0, wLng = 0;
+          for (const s of shapes) {
+            const a = shapeAreaSqm(s);
+            const c = shapeCentroid(s);
+            wLat += c.lat * a;
+            wLng += c.lng * a;
+          }
+          centroid = { lat: wLat / totalSqm, lng: wLng / totalSqm };
+        }
+        updateHud();
+        updateToolbar();
+        setComponentValue({
+          features,
+          total_area_sqm: Math.round(totalSqm * 1000) / 1000,
+          total_area_sqft: Math.round(totalSqm * SQFT_PER_SQM * 100) / 100,
+          recommended_kw: calcKw(totalSqm * SQFT_PER_SQM),
+          centroid,
+          action_id: actionId,
+        });
+      }
+
+      function refreshShapeVisual(s) {
+        const a = shapeAreaSqm(s);
+        const c = shapeCentroid(s);
+        if (s.kind === "circle") {
+          s.layer.setLatLng(s.center);
+          s.layer.setRadius(s.radius);
+        } else {
+          s.layer.setLatLngs(s.latlngs);
+        }
+        s.labelMarker.setLatLng(c);
+        s.labelMarker.setIcon(L.divIcon({
+          className: "",
+          html: `<div class="gs-shape-label">${makeLabelHtml(a)}</div>`,
+          iconSize: null,
+        }));
+      }
+
+      function attachPolygonHandles(s) {
+        s.handles = s.latlngs.map((pt, idx) => {
+          const h = L.marker(pt, {
+            draggable: true,
+            icon: L.divIcon({ className: "", html: `<div class="gs-vertex"></div>`, iconSize: [12, 12], iconAnchor: [6, 6] }),
+          }).addTo(shapesGroup);
+          h.on("drag", (e) => {
+            const nl = e.target.getLatLng();
+            if (s.kind === "rect" && s.latlngs.length === 4) {
+              // Keep rectangle orthogonal while dragging any corner
+              const opp = s.latlngs[(idx + 2) % 4];
+              const pA = nl, pB = opp;
+              const newPts = [
+                L.latLng(pA.lat, pA.lng),
+                L.latLng(pA.lat, pB.lng),
+                L.latLng(pB.lat, pB.lng),
+                L.latLng(pB.lat, pA.lng),
+              ];
+              // Preserve corner index mapping
+              const mapped = new Array(4);
+              mapped[idx] = L.latLng(pA.lat, pA.lng);
+              mapped[(idx + 2) % 4] = L.latLng(pB.lat, pB.lng);
+              mapped[(idx + 1) % 4] = L.latLng(pA.lat, pB.lng);
+              mapped[(idx + 3) % 4] = L.latLng(pB.lat, pA.lng);
+              s.latlngs = mapped;
+              s.handles.forEach((mh, mi) => { if (mi !== idx) mh.setLatLng(s.latlngs[mi]); });
+            } else {
+              s.latlngs[idx] = nl;
+            }
+            refreshShapeVisual(s);
+            updateHud();
+          });
+          h.on("dragend", () => emitToStreamlit());
+          return h;
+        });
+      }
+
+      function attachCircleHandles(s) {
+        const edgeLatLng = () => {
+          const dLng = (s.radius / (WGS84_A * Math.cos((s.center.lat * Math.PI) / 180.0))) * (180.0 / Math.PI);
+          return L.latLng(s.center.lat, s.center.lng + dLng);
+        };
+        const centerH = L.marker(s.center, {
+          draggable: true,
+          icon: L.divIcon({ className: "", html: `<div class="gs-vertex first"></div>`, iconSize: [14, 14], iconAnchor: [7, 7] }),
+        }).addTo(shapesGroup);
+        const edgeH = L.marker(edgeLatLng(), {
+          draggable: true,
+          icon: L.divIcon({ className: "", html: `<div class="gs-vertex"></div>`, iconSize: [12, 12], iconAnchor: [6, 6] }),
+        }).addTo(shapesGroup);
+        centerH.on("drag", (e) => {
+          s.center = e.target.getLatLng();
+          edgeH.setLatLng(edgeLatLng());
+          refreshShapeVisual(s);
+          updateHud();
+        });
+        centerH.on("dragend", () => emitToStreamlit());
+        edgeH.on("drag", (e) => {
+          const r = map.distance(s.center, e.target.getLatLng());
+          if (r > 0.3) { s.radius = r; refreshShapeVisual(s); updateHud(); }
+        });
+        edgeH.on("dragend", () => emitToStreamlit());
+        s.handles = [centerH, edgeH];
+      }
+
+      function addCompletedShape(spec) {
+        const id = ++shapeSeq;
+        const s = Object.assign({ id, handles: [] }, spec);
+        if (s.kind === "circle") {
+          s.layer = L.circle(s.center, Object.assign({ radius: s.radius }, SHAPE_STYLE)).addTo(shapesGroup);
+        } else {
+          s.layer = L.polygon(s.latlngs, SHAPE_STYLE).addTo(shapesGroup);
+        }
+        s.labelMarker = L.marker(shapeCentroid(s), { interactive: false }).addTo(shapesGroup);
+        refreshShapeVisual(s);
+        if (s.kind === "circle") attachCircleHandles(s);
+        else attachPolygonHandles(s);
+        shapes.push(s);
+        emitToStreamlit();
+      }
+
+      function removeShape(s) {
+        shapesGroup.removeLayer(s.layer);
+        shapesGroup.removeLayer(s.labelMarker);
+        s.handles.forEach((h) => shapesGroup.removeLayer(h));
+      }
+
+      function clearDraft() {
+        draftPts = [];
+        dragStart = null;
+        pointerMoved = false;
+        tempGroup.clearLayers();
+        previewLayer = null;
+        tempLine = null;
+        tempDots = [];
+      }
+
+      function setMode(newMode) {
+        if (mode === newMode) {
+          clearDraft();
+          mode = null;
+          map.dragging.enable();
+        } else {
+          clearDraft();
+          mode = newMode;
+          if (mode === "rect" || mode === "circle") map.dragging.disable();
+          else map.dragging.enable();
+        }
+        updateHud();
+        updateToolbar();
+      }
+
+      function finishPolygon() {
+        if (draftPts.length < 3) return;
+        const pts = draftPts.slice();
+        clearDraft();
+        mode = null;
+        map.dragging.enable();
+        addCompletedShape({ kind: "polygon", latlngs: pts });
+      }
+
+      function renderPolygonDraft(cursorLatLng) {
+        tempGroup.clearLayers();
+        if (draftPts.length === 0) return;
+        const previewPts = cursorLatLng ? draftPts.concat([cursorLatLng]) : draftPts.slice();
+        if (previewPts.length >= 3) {
+          L.polygon(previewPts, PREVIEW_STYLE).addTo(tempGroup);
+          updateHud(ringAreaSqm(previewPts));
+        } else {
+          L.polyline(previewPts, { color: "#38bdf8", weight: 2.5, dashArray: "6,4" }).addTo(tempGroup);
+          updateHud();
+        }
+        draftPts.forEach((pt, idx) => {
+          const isFirst = idx === 0 && draftPts.length >= 3;
+          const m = L.marker(pt, {
+            interactive: isFirst,
+            icon: L.divIcon({
+              className: "",
+              html: `<div class="gs-vertex ${isFirst ? "first" : ""}" title="${isFirst ? "Click to close shape" : ""}"></div>`,
+              iconSize: isFirst ? [14, 14] : [12, 12],
+              iconAnchor: isFirst ? [7, 7] : [6, 6],
+            }),
+          }).addTo(tempGroup);
+          if (isFirst) {
+            m.on("click", (ev) => {
+              L.DomEvent.stopPropagation(ev);
+              finishPolygon();
+            });
+          }
+        });
+      }
+
+      function rectCorners(p1, p2) {
+        return [
+          L.latLng(p1.lat, p1.lng),
+          L.latLng(p1.lat, p2.lng),
+          L.latLng(p2.lat, p2.lng),
+          L.latLng(p2.lat, p1.lng),
+        ];
+      }
+
+      function renderRectDraft(p1, p2) {
+        tempGroup.clearLayers();
+        const corners = rectCorners(p1, p2);
+        L.polygon(corners, PREVIEW_STYLE).addTo(tempGroup);
+        updateHud(ringAreaSqm(corners));
+      }
+
+      function renderCircleDraft(center, edge) {
+        tempGroup.clearLayers();
+        const r = map.distance(center, edge);
+        L.circle(center, Object.assign({ radius: r }, PREVIEW_STYLE)).addTo(tempGroup);
+        updateHud(Math.PI * r * r);
+      }
+
+      // --- Map pointer events ---
+      map.on("click", (e) => {
+        if (mode === "polygon") {
+          draftPts.push(e.latlng);
+          renderPolygonDraft(null);
+          updateToolbar();
+        }
+      });
+
+      map.on("dblclick", (e) => {
+        if (mode === "polygon" && draftPts.length >= 3) {
+          L.DomEvent.stop(e);
+          finishPolygon();
+        }
+      });
+
+      map.on("mousedown", (e) => {
+        if (mode !== "rect" && mode !== "circle") return;
+        if (e.originalEvent.button !== 0) return;
+        if (!dragStart) {
+          dragStart = e.latlng;
+          pointerMoved = false;
+          updateToolbar();
+        } else {
+          // Second click completes 2-click rect / circle
+          const start = dragStart;
+          const end = e.latlng;
+          const currentMode = mode;
+          clearDraft();
+          mode = null;
+          map.dragging.enable();
+          if (currentMode === "rect") {
+            const corners = rectCorners(start, end);
+            if (ringAreaSqm(corners) > 0.2) addCompletedShape({ kind: "rect", latlngs: corners });
+            else { updateHud(); updateToolbar(); }
+          } else {
+            const r = map.distance(start, end);
+            if (r > 0.3) addCompletedShape({ kind: "circle", center: start, radius: r });
+            else { updateHud(); updateToolbar(); }
+          }
+        }
+      });
+
+      map.on("mousemove", (e) => {
+        if (mode === "polygon" && draftPts.length > 0) {
+          renderPolygonDraft(e.latlng);
+        } else if (mode === "rect" && dragStart) {
+          if (map.distance(dragStart, e.latlng) > 0.2) pointerMoved = true;
+          renderRectDraft(dragStart, e.latlng);
+        } else if (mode === "circle" && dragStart) {
+          if (map.distance(dragStart, e.latlng) > 0.2) pointerMoved = true;
+          renderCircleDraft(dragStart, e.latlng);
+        }
+      });
+
+      map.on("mouseup", (e) => {
+        if ((mode === "rect" || mode === "circle") && dragStart && pointerMoved) {
+          const start = dragStart;
+          const end = e.latlng;
+          const currentMode = mode;
+          clearDraft();
+          mode = null;
+          map.dragging.enable();
+          if (currentMode === "rect") {
+            const corners = rectCorners(start, end);
+            if (ringAreaSqm(corners) > 0.2) addCompletedShape({ kind: "rect", latlngs: corners });
+            else { updateHud(); updateToolbar(); }
+          } else {
+            const r = map.distance(start, end);
+            if (r > 0.3) addCompletedShape({ kind: "circle", center: start, radius: r });
+            else { updateHud(); updateToolbar(); }
+          }
+        }
+      });
+
+      // Touch drag support on phones/tablets for rect/circle
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && mode !== null) {
+          setMode(null);
+        } else if (e.key === "Enter" && mode === "polygon" && draftPts.length >= 3) {
+          finishPolygon();
+        }
+      });
+
+      // --- UI Button handlers ---
+      function stopProp(el) {
+        L.DomEvent.disableClickPropagation(el);
+        L.DomEvent.disableScrollPropagation(el);
+      }
+      document.querySelectorAll(".gs-toolbar, .gs-right-tools, .gs-hud, .gs-hint").forEach(stopProp);
+
+      btnPoly.addEventListener("click", () => setMode("polygon"));
+      btnRect.addEventListener("click", () => setMode("rect"));
+      btnCircle.addEventListener("click", () => setMode("circle"));
+      btnFinish.addEventListener("click", finishPolygon);
+      btnCancel.addEventListener("click", () => setMode(null));
+      btnUndo.addEventListener("click", () => {
+        if (mode === "polygon" && draftPts.length > 0) {
+          draftPts.pop();
+          renderPolygonDraft(null);
+          updateToolbar();
+        } else if (shapes.length > 0) {
+          removeShape(shapes.pop());
+          emitToStreamlit();
+        }
+      });
+      btnClear.addEventListener("click", () => {
+        clearDraft();
+        mode = null;
+        map.dragging.enable();
+        while (shapes.length > 0) removeShape(shapes.pop());
+        emitToStreamlit();
+      });
+
+      document.getElementById("btn-zoom-in").addEventListener("click", () => map.zoomIn());
+      document.getElementById("btn-zoom-out").addEventListener("click", () => map.zoomOut());
+      document.getElementById("btn-fs").addEventListener("click", () => {
+        if (!document.fullscreenElement) {
+          wrapEl.requestFullscreen && wrapEl.requestFullscreen();
+        } else {
+          document.exitFullscreen && document.exitFullscreen();
+        }
+        setTimeout(() => map.invalidateSize(), 200);
+      });
+      document.getElementById("btn-gps").addEventListener("click", () => {
+        if (!navigator.geolocation) return;
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const ll = [pos.coords.latitude, pos.coords.longitude];
+            siteMarker.setLatLng(ll).setPopupContent("Your GPS Location");
+            map.setView(ll, 19);
+            sendToStreamlit("streamlit:setComponentValue", {
+              dataType: "json",
+              value: {
+                features: shapes.map(shapeToGeoJSON),
+                total_area_sqm: shapes.reduce((a, s) => a + shapeAreaSqm(s), 0),
+                total_area_sqft: shapes.reduce((a, s) => a + shapeAreaSqm(s), 0) * SQFT_PER_SQM,
+                recommended_kw: calcKw(shapes.reduce((a, s) => a + shapeAreaSqm(s), 0) * SQFT_PER_SQM),
+                centroid: shapes.length ? { lat: shapeCentroid(shapes[0]).lat, lng: shapeCentroid(shapes[0]).lng } : null,
+                gps_location: { lat: ll[0], lng: ll[1] },
+                action_id: ++actionId,
+              },
+            });
+          },
+          () => {},
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      });
+      document.getElementById("layer-select").addEventListener("change", (e) => {
+        const key = e.target.value;
+        if (!baseLayers[key]) return;
+        map.removeLayer(activeLayer);
+        activeLayer = baseLayers[key].addTo(map);
+      });
+
+      // --- Receive Streamlit render args ---
+      window.addEventListener("message", (event) => {
+        if (!event.data || event.data.type !== "streamlit:render") return;
+        const args = event.data.args || {};
+        if (typeof args.ref_sqft === "number") refSqft = args.ref_sqft;
+
+        const locKey = `${args.lat},${args.lon},${args.zoom},${args.location_version || 0}`;
+        if (args.lat != null && args.lon != null && locKey !== lastLocationKey) {
+          const isFirst = lastLocationKey === "";
+          lastLocationKey = locKey;
+          siteMarker.setLatLng([args.lat, args.lon]);
+          if (isFirst) {
+            map.setView([args.lat, args.lon], args.zoom || 17);
+          } else {
+            map.flyTo([args.lat, args.lon], args.zoom || 18, { duration: 0.8 });
+          }
+        }
+        updateOverlays(args);
+        updateHud();
+        setFrameHeight(560);
+      });
+
+      // Signal readiness to Streamlit
+      updateHud();
+      updateToolbar();
+      sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+      setFrameHeight(560);
+      setTimeout(() => map.invalidateSize(), 150);
+    })();
+  </script>
+</body>
+</html>

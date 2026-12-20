@@ -10,16 +10,15 @@ if __name__ == "__main__":
         sys.exit(subprocess.call([sys.executable, "-m", "streamlit", "run", __file__]))
 
 import streamlit as st
-import folium
-from streamlit_folium import st_folium
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from folium.plugins import Draw, MiniMap, HeatMap, Fullscreen
 import math
 import random
 import requests
 import logging
+
+from map_component import render_geosolar_map
 
 # Suppress the irritating "missing ScriptRunContext" warning
 # that spams the terminal when running in a debugger.
@@ -223,26 +222,8 @@ ml_model = load_ml_model()
 st.sidebar.header("Input Parameters")
 
 st.sidebar.subheader("🔍 Search Location")
-search_query = st.sidebar.text_input("Enter Location", placeholder="e.g. City Center, Gwalior")
-
-st.sidebar.write("📍 **Use Device GPS:**")
-try:
-    from streamlit_geolocation import streamlit_geolocation
-    location = streamlit_geolocation()
-    if location and location.get('latitude') is not None and location.get('longitude') is not None:
-        gps_lat = location['latitude']
-        gps_lon = location['longitude']
-        if st.session_state.get('last_gps_lat') != gps_lat or st.session_state.get('last_gps_lon') != gps_lon:
-            st.session_state.default_lat = gps_lat
-            st.session_state.default_lon = gps_lon
-            st.session_state.default_zoom = 18
-            st.session_state.last_gps_lat = gps_lat
-            st.session_state.last_gps_lon = gps_lon
-            st.sidebar.success("📍 GPS Location Applied!")
-except ImportError:
-    st.sidebar.warning("streamlit-geolocation not installed. Run `pip install streamlit-geolocation`.")
-except Exception as e:
-    st.sidebar.error("Error fetching GPS location.")
+search_query = st.sidebar.text_input("Enter Location", placeholder="e.g. Gwalior, Madhya Pradesh")
+st.sidebar.caption("📍 Tip: Use the **⌖** button on the top-right of the map to jump to your device GPS.")
 
 # Initialize session state for default coordinates and zoom
 if 'default_lat' not in st.session_state:
@@ -251,44 +232,74 @@ if 'default_lon' not in st.session_state:
     st.session_state.default_lon = 78.1828
 if 'default_zoom' not in st.session_state:
     st.session_state.default_zoom = 17
+if 'location_version' not in st.session_state:
+    st.session_state.location_version = 0
 if 'last_search_query' not in st.session_state:
     st.session_state.last_search_query = ""
 if 'last_search_status' not in st.session_state:
     st.session_state.last_search_status = None
+if 'last_map_gps' not in st.session_state:
+    st.session_state.last_map_gps = None
 
 DEFAULT_LAT = st.session_state.default_lat
 DEFAULT_LON = st.session_state.default_lon
 DEFAULT_AREA_SQFT = REFERENCE_AREA_SQFT
 DEFAULT_AREA_SQM = sqft_to_sqm(DEFAULT_AREA_SQFT)
 
+
+def _geocode_location(query: str):
+    """Geocode with Nominatim + spelling/parent fallback + Open-Meteo fallback."""
+    candidates = [query]
+    if "center" in query.lower():
+        candidates.append(query.replace("Center", "Centre").replace("center", "centre"))
+    elif "centre" in query.lower():
+        candidates.append(query.replace("Centre", "Center").replace("centre", "center"))
+    if "," in query:
+        parent = query.split(",", 1)[1].strip()
+        if parent and parent not in candidates:
+            candidates.append(parent)
+
+    for cand in candidates:
+        try:
+            url = f"https://nominatim.openstreetmap.org/search?q={requests.utils.quote(cand)}&format=json&limit=1"
+            res = requests.get(url, headers={"User-Agent": "GeoSolarAI/1.0"}, timeout=5)
+            if res.status_code == 200:
+                data = res.json()
+                if data:
+                    r0 = data[0]
+                    return float(r0["lat"]), float(r0["lon"]), r0.get("display_name", cand)
+        except Exception:
+            pass
+
+    for cand in candidates:
+        try:
+            url = f"https://geocoding-api.open-meteo.com/v1/search?name={requests.utils.quote(cand)}&count=1&format=json"
+            res = requests.get(url, timeout=5)
+            if res.status_code == 200:
+                results = res.json().get("results") or []
+                if results:
+                    r0 = results[0]
+                    label = ", ".join(p for p in [r0.get("name"), r0.get("admin1"), r0.get("country")] if p)
+                    return float(r0["latitude"]), float(r0["longitude"]), label or cand
+        except Exception:
+            pass
+    return None
+
+
 cleaned_query = search_query.strip()
 if cleaned_query and cleaned_query != st.session_state.last_search_query:
-    try:
-        # Use Nominatim by OpenStreetMap only when search input actually changes
-        url = f"https://nominatim.openstreetmap.org/search?q={requests.utils.quote(cleaned_query)}&format=json&limit=1"
-        res = requests.get(url, headers={"User-Agent": "GeoSolarAI/1.0"}, timeout=5)
-
-        loc_found = False
-        if res.status_code == 200:
-            data = res.json()
-            if data and len(data) > 0:
-                result = data[0]
-                st.session_state.default_lat = float(result["lat"])
-                st.session_state.default_lon = float(result["lon"])
-                st.session_state.default_zoom = 18
-                DEFAULT_LAT = st.session_state.default_lat
-                DEFAULT_LON = st.session_state.default_lon
-
-                address_str = result.get("display_name", cleaned_query)
-                st.session_state.last_search_status = ("success", f"📍 Found: {address_str}")
-                loc_found = True
-
-        if not loc_found:
-            st.session_state.last_search_status = ("warning", "Location not found. Please try a different spelling or nearby landmark.")
-        st.session_state.last_search_query = cleaned_query
-
-    except Exception:
-        st.session_state.last_search_status = ("error", "Search API is temporarily unavailable.")
+    found = _geocode_location(cleaned_query)
+    if found:
+        f_lat, f_lon, f_label = found
+        st.session_state.default_lat = f_lat
+        st.session_state.default_lon = f_lon
+        st.session_state.default_zoom = 18
+        st.session_state.location_version += 1
+        DEFAULT_LAT, DEFAULT_LON = f_lat, f_lon
+        st.session_state.last_search_status = ("success", f"📍 Found: {f_label}")
+    else:
+        st.session_state.last_search_status = ("warning", "Location not found. Please try a nearby city, area, or landmark.")
+    st.session_state.last_search_query = cleaned_query
 elif not cleaned_query:
     st.session_state.last_search_query = ""
     st.session_state.last_search_status = None
@@ -327,10 +338,9 @@ else:
 
     st.subheader("🗺️ Select Location & Area on Map")
     st.markdown(
-        f"**✅ How to mark your Roof / Area:** Search your location → zoom in on your roof → click "
-        f"**Polygon ⬟**, **Rectangle ⬛**, or **Circle ⭕** on the left toolbar (you can draw multiple roof sections "
-        f"to combine their area). Exact area & plant capacity calculate automatically "
-        f"(**{REFERENCE_CAPACITY_KW:.0f} kW per {REFERENCE_AREA_SQFT:.0f} sq.ft**)."
+        f"**How to use:** Zoom onto your roof → click **⬟ Polygon**, **▭ Rectangle**, or **○ Circle** "
+        f"(supports both click-to-click and drag; draw multiple roof sections to combine). Area & plant size "
+        f"update **instantly** inside the map and below (**{REFERENCE_CAPACITY_KW:.0f} kW per {REFERENCE_AREA_SQFT:.0f} sq.ft**)."
     )
 
     mopt1, mopt2 = st.columns(2)
@@ -341,158 +351,43 @@ else:
         help="Opt-in so the rooftop map loads instantaneously; fetches Open-Meteo current & 5-year archive wind data when checked."
     )
 
-    # Initialize Folium Map with no duplicate default layer and Satellite Hybrid active by default
-    m = folium.Map(
-        location=[DEFAULT_LAT, DEFAULT_LON],
-        zoom_start=st.session_state.default_zoom,
-        tiles=None,
-        max_zoom=21,
-        control_scale=True,
-    )
-
-    # 1. Google Satellite Hybrid Layer (default active for rooftop tracing)
-    folium.TileLayer(
-        tiles='https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-        attr='Google',
-        name='Google Satellite Hybrid',
-        overlay=False,
-        control=True,
-        max_native_zoom=20,
-        max_zoom=21,
-        show=True,
-    ).add_to(m)
-
-    # 2. Google Streets Layer
-    folium.TileLayer(
-        tiles='https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-        attr='Google',
-        name='Google Streets',
-        overlay=False,
-        control=True,
-        max_native_zoom=20,
-        max_zoom=21,
-        show=False,
-    ).add_to(m)
-
-    # 3. Google Terrain Layer
-    folium.TileLayer(
-        tiles='https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}',
-        attr='Google',
-        name='Google Terrain',
-        overlay=False,
-        control=True,
-        max_native_zoom=20,
-        max_zoom=21,
-        show=False,
-    ).add_to(m)
-
-    # 4. OpenStreetMap
-    folium.TileLayer(
-        tiles='OpenStreetMap',
-        name='OpenStreetMap',
-        overlay=False,
-        control=True,
-        max_native_zoom=19,
-        max_zoom=21,
-        show=False,
-    ).add_to(m)
-
-    # 5. Optional Overlays (lazy-loaded only when toggled on for fast map startup)
-    if show_solar_heatmap:
-        solar_heatmap = folium.FeatureGroup(name='☀️ Real-Time Solar Heatmap (Global)', show=True)
-        heat_data = get_global_solar_heatmap()
-        if heat_data:
-            HeatMap(
-                heat_data, min_opacity=0.1, blur=25, max_zoom=10, radius=30,
-                gradient={0.2: 'blue', 0.5: 'lime', 0.8: 'yellow', 1.0: 'red'}
-            ).add_to(solar_heatmap)
-        m.add_child(solar_heatmap)
-
+    heatmap_data = get_global_solar_heatmap() if show_solar_heatmap else []
+    wind_data = []
     if show_wind_sites:
-        wind_sites = folium.FeatureGroup(name='🌪️ Global Wind Potential Sites', show=True)
         with st.spinner("Loading live & 5-year wind site data..."):
-            regional_wind_data = get_global_wind_sites(DEFAULT_LAT, DEFAULT_LON)
-
-        if regional_wind_data:
-            for site in regional_wind_data:
-                ws80 = site['ws80']
-                ws10 = site['ws10']
-                hist_avg = site.get('hist_avg', 0)
-
-                if ws80 >= 25.0 or hist_avg >= 25.0:
-                    color = "darkgreen"
-                    status = "Excellent Potential"
-                elif ws80 >= 18.0 or hist_avg >= 18.0:
-                    color = "green"
-                    status = "Good Potential"
-                elif ws80 >= 12.0 or hist_avg >= 12.0:
-                    color = "orange"
-                    status = "Moderate Potential"
-                else:
-                    color = "gray"
-                    status = "Sub-optimal Potential"
-
-                folium.Marker(
-                    [site['lat'], site['lon']],
-                    icon=folium.Icon(color=color, icon="cloud"),
-                    popup=f"<b>Wind Potential: {status}</b><br>5-Yr Hist Avg (10m): {hist_avg} km/h<br>Live 80m Wind: {ws80} km/h<br>Live 10m Wind: {ws10} km/h"
-                ).add_to(wind_sites)
-        else:
+            wind_data = get_global_wind_sites(DEFAULT_LAT, DEFAULT_LON) or []
+        if not wind_data:
             st.warning("Live wind site data is temporarily unavailable from Open-Meteo.")
 
-        m.add_child(wind_sites)
-
-    # Fullscreen, Layer Control & collapsed MiniMap for uncluttered roof tracing
-    Fullscreen(position='topright').add_to(m)
-    folium.LayerControl(position='topright').add_to(m)
-    minimap = MiniMap(toggle_display=True, position='bottomright', minimized=True)
-    m.add_child(minimap)
-
-    # Base location marker
-    folium.Marker(
-        [DEFAULT_LAT, DEFAULT_LON],
-        popup="Searched Location",
-        icon=folium.Icon(color="red", icon="info-sign")
-    ).add_to(m)
-
-    solar_shape_style = {'color': '#f59e0b', 'fillColor': '#fbbf24', 'fillOpacity': 0.35, 'weight': 2}
-    draw = Draw(
-        export=False,
-        draw_options={
-            'polyline': False,
-            'polygon': {'allowIntersection': False, 'showArea': True, 'shapeOptions': solar_shape_style},
-            'circle': {'showArea': True, 'shapeOptions': solar_shape_style},
-            'rectangle': {'showArea': True, 'shapeOptions': solar_shape_style},
-            'marker': False,
-            'circlemarker': False,
-        },
-        edit_options={'edit': {}, 'remove': True},
-    )
-    m.add_child(draw)
-
-    # Render map (do not subscribe to bounds/center/zoom to avoid reruns while panning)
-    st_data = st_folium(
-        m,
-        use_container_width=True,
-        height=520,
-        returned_objects=["last_active_drawing", "all_drawings", "last_clicked"],
-        key="solar_map",
+    map_data = render_geosolar_map(
+        lat=DEFAULT_LAT,
+        lon=DEFAULT_LON,
+        zoom=st.session_state.default_zoom,
+        location_version=st.session_state.location_version,
+        ref_sqft=REFERENCE_AREA_SQFT,
+        heatmap=heatmap_data,
+        wind_sites=wind_data,
+        key="geosolar_map",
     )
 
-    # Exact WGS84 geodesic area calculation across all drawn roof sections
-    all_drawings = st_data.get("all_drawings") if st_data else None
-    last_drawing = st_data.get("last_active_drawing") if st_data else None
-    features_to_measure = []
-    if isinstance(all_drawings, list):
-        features_to_measure = all_drawings
-    elif last_drawing:
-        features_to_measure = [last_drawing]
+    # Sync map GPS button location into weather/irradiance calculations without re-flying the map
+    if isinstance(map_data, dict) and map_data.get("gps_location"):
+        g = map_data["gps_location"]
+        g_pair = (round(float(g["lat"]), 6), round(float(g["lng"]), 6))
+        if g_pair != st.session_state.last_map_gps:
+            st.session_state.last_map_gps = g_pair
+            st.session_state.default_lat = float(g["lat"])
+            st.session_state.default_lon = float(g["lng"])
+            lat, lon = st.session_state.default_lat, st.session_state.default_lon
 
+    # Exact WGS84 geodesic area calculation in Python (single source of truth matching map HUD)
+    features_to_measure = map_data.get("features") if isinstance(map_data, dict) else None
     measured_shapes = []
-    for feat in features_to_measure:
-        f_area, f_lat, f_lon = geojson_feature_area_and_centroid(feat)
-        if f_area > 0:
-            measured_shapes.append((f_area, f_lat, f_lon))
+    if isinstance(features_to_measure, list):
+        for feat in features_to_measure:
+            f_area, f_lat, f_lon = geojson_feature_area_and_centroid(feat)
+            if f_area > 0:
+                measured_shapes.append((f_area, f_lat, f_lon))
 
     if measured_shapes:
         total_area_sqm = sum(s[0] for s in measured_shapes)
@@ -502,12 +397,6 @@ else:
         area_sqft = sqm_to_sqft(area)
         area_source = "drawn"
         shape_count = len(measured_shapes)
-    elif st_data and st_data.get("last_clicked"):
-        lat = st_data["last_clicked"]["lat"]
-        lon = st_data["last_clicked"]["lng"]
-        area_sqft = DEFAULT_AREA_SQFT
-        area = DEFAULT_AREA_SQM
-        area_source = "clicked"
 
     auto_capacity_kw = calculate_capacity_from_sqft(area_sqft)
     practical_kw = math.floor(auto_capacity_kw) if auto_capacity_kw >= 1.0 else round(math.floor(auto_capacity_kw * 2) / 2, 1)
@@ -515,19 +404,14 @@ else:
     if area_source == "drawn":
         sections_note = f" across **{shape_count} selected roof sections**" if shape_count > 1 else ""
         st.success(
-            f"✅ Exact Geodesic Area{sections_note}: **{area_sqft:,.2f} sq.ft** ({area:,.2f} sq.m) → "
+            f"✅ Total Selected Area{sections_note}: **{area_sqft:,.2f} sq.ft** ({area:,.2f} sq.m) → "
             f"Recommended Solar Plant: **{auto_capacity_kw:.2f} kW** "
             f"(at {REFERENCE_CAPACITY_KW:.0f} kW / {REFERENCE_AREA_SQFT:.0f} sq.ft)"
         )
-    elif area_source == "clicked":
-        st.info(
-            f"📍 Location pinned at **Lat {lat:.4f}, Lon {lon:.4f}**. Showing reference **{area_sqft:.0f} sq.ft = "
-            f"{auto_capacity_kw:.2f} kW** — draw a Polygon, Rectangle, or Circle around your roof for exact area."
-        )
     else:
         st.info(
-            f"📍 Default site: **Lat {lat:.4f}, Lon {lon:.4f}**. Showing reference **{area_sqft:.0f} sq.ft = "
-            f"{auto_capacity_kw:.2f} kW** — trace your roof on the map to auto-calculate exact area & plant size."
+            f"📍 Site: **Lat {lat:.4f}, Lon {lon:.4f}**. Showing reference **{area_sqft:.0f} sq.ft = "
+            f"{auto_capacity_kw:.2f} kW** — trace your roof on the map above to calculate exact area & plant size."
         )
 
     sc1, sc2, sc3, sc4 = st.columns(4)

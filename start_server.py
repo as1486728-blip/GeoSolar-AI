@@ -1,7 +1,7 @@
 """Streamlit server entrypoint that pre-registers custom components at startup.
 
 On multi-container platforms like Vercel, HTTP requests for custom component
-assets (e.g. /component/streamlit_folium.st_folium/index.html) can land on a
+assets (e.g. /component/map_component.geosolar_map/index.html) can land on a
 container instance that has not executed app.py in a user session yet, which
 otherwise returns 404 "Component not found". Pre-registering here ensures every
 container instance can serve component assets immediately.
@@ -9,18 +9,11 @@ container instance can serve component assets immediately.
 
 import sys
 
-import streamlit_folium
+import map_component
 from streamlit.components.lib.local_component_registry import LocalComponentRegistry
 from streamlit.web import cli as stcli
 
-_PRELOAD_COMPONENTS = [streamlit_folium._component_func]
-
-try:
-    import streamlit_geolocation
-
-    _PRELOAD_COMPONENTS.append(streamlit_geolocation._streamlit_geolocation)
-except ImportError:
-    pass
+_PRELOAD_COMPONENTS = [map_component._geosolar_map_component]
 
 _original_init = LocalComponentRegistry.__init__
 
