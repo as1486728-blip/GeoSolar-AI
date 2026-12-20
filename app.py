@@ -192,9 +192,9 @@ def get_global_wind_sites(center_lat, center_lon):
             continue
     return sites
 # Set page config
-st.set_page_config(page_title="Krishna GeoSolar AI", page_icon="☀️", layout="wide")
+st.set_page_config(page_title="GeoSolar AI – Intelligent Solar PV Potential & Wind Feasibility Analyzer", page_icon="☀️", layout="wide")
 
-st.title("☀️ Krishna GeoSolar AI – Intelligent Solar Potential Analyzer")
+st.title("☀️ GeoSolar AI – Intelligent Solar PV Potential & Wind Feasibility Analyzer")
 st.markdown("Estimate your roof's solar potential using GPS location, mapped area, and machine learning.")
 
 # Initialize ML Model
