@@ -1,0 +1,11 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+*.pyo
+.vercel
+.env
+.env.*
+data
+test_argv.py
+run.py
