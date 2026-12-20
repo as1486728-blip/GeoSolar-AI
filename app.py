@@ -457,7 +457,7 @@ else:
 
     solar_shape_style = {'color': '#f59e0b', 'fillColor': '#fbbf24', 'fillOpacity': 0.35, 'weight': 2}
     draw = Draw(
-        export=True,
+        export=False,
         draw_options={
             'polyline': False,
             'polygon': {'allowIntersection': False, 'showArea': True, 'shapeOptions': solar_shape_style},
@@ -466,7 +466,7 @@ else:
             'marker': False,
             'circlemarker': False,
         },
-        edit_options={'edit': True, 'remove': True},
+        edit_options={'edit': {}, 'remove': True},
     )
     m.add_child(draw)
 
