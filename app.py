@@ -15,7 +15,7 @@ from streamlit_folium import st_folium
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from folium.plugins import Draw, MiniMap, HeatMap
+from folium.plugins import Draw, MiniMap, HeatMap, Fullscreen
 import math
 import random
 import requests
@@ -32,14 +32,27 @@ logging.getLogger("streamlit.runtime.scriptrunner_utils.script_run_context").add
 logging.getLogger("streamlit.elements.lib.image_utils").addFilter(ScriptRunContextFilter())
 logging.getLogger("streamlit").addFilter(ScriptRunContextFilter())
 
-from utils import calculate_capacity, estimate_solar_irradiance, calculate_energy_production, calculate_financials
+from utils import (
+    REFERENCE_AREA_SQFT,
+    REFERENCE_CAPACITY_KW,
+    SQFT_PER_KW,
+    calculate_capacity,
+    calculate_capacity_from_sqft,
+    calculate_energy_production,
+    calculate_financials,
+    calculate_required_area_sqft,
+    estimate_solar_irradiance,
+    geojson_feature_area_and_centroid,
+    sqft_to_sqm,
+    sqm_to_sqft,
+)
 from ml_model import SolarMLModel
 
 # --- SOLAR MONITORING & WEATHER FUNCTIONALITY ---
 def calculate_solar_zenith_angle(lat, lon):
     import datetime
     import math
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(datetime.timezone.utc)
     day_of_year = now.timetuple().tm_yday
     gamma = 2 * math.pi / 365 * (day_of_year - 1 + (now.hour / 24))
     eqtime = 229.18 * (0.000075 + 0.001868 * math.cos(gamma) - 0.032077 * math.sin(gamma) - 0.014615 * math.cos(2 * gamma) - 0.040849 * math.sin(2 * gamma))
@@ -195,7 +208,7 @@ def get_global_wind_sites(center_lat, center_lon):
 st.set_page_config(page_title="GeoSolar AI – Intelligent Solar PV Potential & Wind Feasibility Analyzer", page_icon="☀️", layout="wide")
 
 st.title("☀️ GeoSolar AI – Intelligent Solar PV Potential & Wind Feasibility Analyzer")
-st.markdown("Estimate your roof's solar potential using GPS location, mapped area, and machine learning.")
+st.markdown(f"Estimate your roof's exact area and optimal solar plant size (**{REFERENCE_CAPACITY_KW:.0f} kW per {REFERENCE_AREA_SQFT:.0f} sq.ft**, i.e. **{SQFT_PER_KW:.2f} sq.ft/kW**) using satellite mapping, live weather, and ML.")
 
 # Initialize ML Model
 @st.cache_resource
@@ -222,6 +235,7 @@ try:
         if st.session_state.get('last_gps_lat') != gps_lat or st.session_state.get('last_gps_lon') != gps_lon:
             st.session_state.default_lat = gps_lat
             st.session_state.default_lon = gps_lon
+            st.session_state.default_zoom = 18
             st.session_state.last_gps_lat = gps_lat
             st.session_state.last_gps_lon = gps_lon
             st.sidebar.success("📍 GPS Location Applied!")
@@ -230,104 +244,146 @@ except ImportError:
 except Exception as e:
     st.sidebar.error("Error fetching GPS location.")
 
-# Initialize session state for default coordinates
+# Initialize session state for default coordinates and zoom
 if 'default_lat' not in st.session_state:
     st.session_state.default_lat = 26.2183
 if 'default_lon' not in st.session_state:
     st.session_state.default_lon = 78.1828
+if 'default_zoom' not in st.session_state:
+    st.session_state.default_zoom = 17
+if 'last_search_query' not in st.session_state:
+    st.session_state.last_search_query = ""
+if 'last_search_status' not in st.session_state:
+    st.session_state.last_search_status = None
 
 DEFAULT_LAT = st.session_state.default_lat
 DEFAULT_LON = st.session_state.default_lon
+DEFAULT_AREA_SQFT = REFERENCE_AREA_SQFT
+DEFAULT_AREA_SQM = sqft_to_sqm(DEFAULT_AREA_SQFT)
 
-def get_estimated_area(lat_val, lon_val):
-    # Deterministic pseudo-random area based on coordinates
-    r = random.Random(f"{lat_val:.4f},{lon_val:.4f}")
-    return round(r.uniform(60.0, 350.0), 2)
-
-if search_query:
+cleaned_query = search_query.strip()
+if cleaned_query and cleaned_query != st.session_state.last_search_query:
     try:
-        query_text = search_query
-        
-        # We use Nominatim by OpenStreetMap for accurate geocoding
-        url = f"https://nominatim.openstreetmap.org/search?q={requests.utils.quote(query_text)}&format=json&limit=1"
-        res = requests.get(url, headers={"User-Agent": "KrishnaGeoSolarAI/1.0"}, timeout=5)
-        
+        # Use Nominatim by OpenStreetMap only when search input actually changes
+        url = f"https://nominatim.openstreetmap.org/search?q={requests.utils.quote(cleaned_query)}&format=json&limit=1"
+        res = requests.get(url, headers={"User-Agent": "GeoSolarAI/1.0"}, timeout=5)
+
         loc_found = False
         if res.status_code == 200:
             data = res.json()
             if data and len(data) > 0:
                 result = data[0]
-                
-                # Nominatim returns lat/lon as strings, we convert them cleanly
                 st.session_state.default_lat = float(result["lat"])
                 st.session_state.default_lon = float(result["lon"])
+                st.session_state.default_zoom = 18
                 DEFAULT_LAT = st.session_state.default_lat
                 DEFAULT_LON = st.session_state.default_lon
-                
-                address_str = result.get("display_name", query_text)
-                st.sidebar.success(f"📍 Found: {address_str}")
+
+                address_str = result.get("display_name", cleaned_query)
+                st.session_state.last_search_status = ("success", f"📍 Found: {address_str}")
                 loc_found = True
-                
+
         if not loc_found:
-            st.sidebar.warning("Location not found. Please try a different spelling or nearby landmark.")
-            
-    except Exception as e:
-        st.sidebar.error("Search API is temporarily unavailable.")
+            st.session_state.last_search_status = ("warning", "Location not found. Please try a different spelling or nearby landmark.")
+        st.session_state.last_search_query = cleaned_query
+
+    except Exception:
+        st.session_state.last_search_status = ("error", "Search API is temporarily unavailable.")
+elif not cleaned_query:
+    st.session_state.last_search_query = ""
+    st.session_state.last_search_status = None
+
+if st.session_state.last_search_status:
+    lvl, msg = st.session_state.last_search_status
+    getattr(st.sidebar, lvl)(msg)
 
 mode = st.sidebar.radio("Select Input Mode", ["Auto (Map)", "Manual"])
 
 lat, lon = DEFAULT_LAT, DEFAULT_LON
-area = get_estimated_area(lat, lon)
+area_sqft = DEFAULT_AREA_SQFT
+area = DEFAULT_AREA_SQM
+area_source = "default"
+shape_count = 0
 
 if mode == "Manual":
     st.sidebar.subheader("Location Details")
     lat = st.sidebar.number_input("Latitude", value=DEFAULT_LAT, format="%.4f")
     lon = st.sidebar.number_input("Longitude", value=DEFAULT_LON, format="%.4f")
-    # For manual mode, override area with deterministic initial value, but allow user edit
-    area = st.sidebar.number_input("Rooftop Area (sq.m)", value=get_estimated_area(lat, lon), min_value=1.0)
-    
+    area_unit = st.sidebar.radio("Area Unit", ["sq.ft", "sq.m"], horizontal=True)
+    if area_unit == "sq.ft":
+        area_sqft = st.sidebar.number_input("Rooftop Area (sq.ft)", value=float(DEFAULT_AREA_SQFT), min_value=10.0, step=10.0)
+        area = sqft_to_sqm(area_sqft)
+    else:
+        area = st.sidebar.number_input("Rooftop Area (sq.m)", value=round(DEFAULT_AREA_SQM, 2), min_value=1.0, step=1.0)
+        area_sqft = sqm_to_sqft(area)
+    area_source = "manual"
+
 else:
     st.sidebar.subheader("Map Selection")
-    st.sidebar.markdown("Use the interactive map to precisely select your installation site.")
+    st.sidebar.markdown(
+        f"Trace your roof on the satellite map to calculate exact geodesic area and solar size "
+        f"(**{REFERENCE_CAPACITY_KW:.0f} kW = {REFERENCE_AREA_SQFT:.0f} sq.ft**)."
+    )
 
     st.subheader("🗺️ Select Location & Area on Map")
-    st.markdown("""
-    **✅ How to mark your Roof/Area:**
-    1. **Search** your location or zoom into your house.
-    2. Look at the **left side of the map** – you will see a **Polygon (Pen) ⬟**, **Rectangle ⬛**, and **Circle ⭕** icon.
-    3. Click on the **Polygon (Pen)** icon to trace the exact freehand shape of your roof, point by point.
-    4. Or use the **Circle/Rectangle** to simply drag and drop the shape over your roof.
-    5. Make sure your "Solar System Sizing" setting is set to **'Calculate from Rooftop Area'**.
-    """)
-    
-    # Initialize Folium Map
-    m = folium.Map(location=[DEFAULT_LAT, DEFAULT_LON], zoom_start=15)
-    
-    # 1. Google Satellite Hybrid Layer
+    st.markdown(
+        f"**✅ How to mark your Roof / Area:** Search your location → zoom in on your roof → click "
+        f"**Polygon ⬟**, **Rectangle ⬛**, or **Circle ⭕** on the left toolbar (you can draw multiple roof sections "
+        f"to combine their area). Exact area & plant capacity calculate automatically "
+        f"(**{REFERENCE_CAPACITY_KW:.0f} kW per {REFERENCE_AREA_SQFT:.0f} sq.ft**)."
+    )
+
+    mopt1, mopt2 = st.columns(2)
+    show_solar_heatmap = mopt1.checkbox("☀️ Show Global Solar Heatmap", value=False)
+    show_wind_sites = mopt2.checkbox(
+        "🌪️ Load Wind Potential Sites (Live + 5-Yr)",
+        value=False,
+        help="Opt-in so the rooftop map loads instantaneously; fetches Open-Meteo current & 5-year archive wind data when checked."
+    )
+
+    # Initialize Folium Map with no duplicate default layer and Satellite Hybrid active by default
+    m = folium.Map(
+        location=[DEFAULT_LAT, DEFAULT_LON],
+        zoom_start=st.session_state.default_zoom,
+        tiles=None,
+        max_zoom=21,
+        control_scale=True,
+    )
+
+    # 1. Google Satellite Hybrid Layer (default active for rooftop tracing)
     folium.TileLayer(
         tiles='https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
         attr='Google',
         name='Google Satellite Hybrid',
         overlay=False,
-        control=True
+        control=True,
+        max_native_zoom=20,
+        max_zoom=21,
+        show=True,
     ).add_to(m)
 
-    # 2. Google Terrain Layer
-    folium.TileLayer(
-        tiles='https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}',
-        attr='Google',
-        name='Google Terrain',
-        overlay=False,
-        control=True
-    ).add_to(m)
-
-    # 3. Google Streets Layer
+    # 2. Google Streets Layer
     folium.TileLayer(
         tiles='https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
         attr='Google',
         name='Google Streets',
         overlay=False,
-        control=True
+        control=True,
+        max_native_zoom=20,
+        max_zoom=21,
+        show=False,
+    ).add_to(m)
+
+    # 3. Google Terrain Layer
+    folium.TileLayer(
+        tiles='https://mt1.google.com/vt/lyrs=p&x={x}&y={y}&z={z}',
+        attr='Google',
+        name='Google Terrain',
+        overlay=False,
+        control=True,
+        max_native_zoom=20,
+        max_zoom=21,
+        show=False,
     ).add_to(m)
 
     # 4. OpenStreetMap
@@ -335,149 +391,173 @@ else:
         tiles='OpenStreetMap',
         name='OpenStreetMap',
         overlay=False,
-        control=True
+        control=True,
+        max_native_zoom=19,
+        max_zoom=21,
+        show=False,
     ).add_to(m)
 
-    # 5. Overlays for UI
-    import folium
-    
-    # Generate Global Solar Heatmap based on real-time astronomical zenith
-    solar_heatmap = folium.FeatureGroup(name='☀️ Real-Time Solar Heatmap (Global)', show=False)
-    heat_data = get_global_solar_heatmap()
-                
-    if heat_data:
-        HeatMap(heat_data, min_opacity=0.1, blur=25, max_zoom=10, radius=30, 
-                gradient={0.2: 'blue', 0.5: 'lime', 0.8: 'yellow', 1.0: 'red'}).add_to(solar_heatmap)
+    # 5. Optional Overlays (lazy-loaded only when toggled on for fast map startup)
+    if show_solar_heatmap:
+        solar_heatmap = folium.FeatureGroup(name='☀️ Real-Time Solar Heatmap (Global)', show=True)
+        heat_data = get_global_solar_heatmap()
+        if heat_data:
+            HeatMap(
+                heat_data, min_opacity=0.1, blur=25, max_zoom=10, radius=30,
+                gradient={0.2: 'blue', 0.5: 'lime', 0.8: 'yellow', 1.0: 'red'}
+            ).add_to(solar_heatmap)
+        m.add_child(solar_heatmap)
 
-                
-    m.add_child(solar_heatmap)
+    if show_wind_sites:
+        wind_sites = folium.FeatureGroup(name='🌪️ Global Wind Potential Sites', show=True)
+        with st.spinner("Loading live & 5-year wind site data..."):
+            regional_wind_data = get_global_wind_sites(DEFAULT_LAT, DEFAULT_LON)
 
-    # Fetch real-time wind data for global and dynamic local grid
-    wind_sites = folium.FeatureGroup(name='🌪️ Global Wind Potential Sites', show=False)
-    regional_wind_data = get_global_wind_sites(DEFAULT_LAT, DEFAULT_LON)
-    
-    if regional_wind_data:
-        # Show all sites natively based on historical 5-year and real-time viability
-        for site in regional_wind_data:
-            ws80 = site['ws80']
-            ws10 = site['ws10']
-            hist_avg = site.get('hist_avg', 0)
-            
-            # Combine real-time and 5-yr historical data for status
-            if ws80 >= 25.0 or hist_avg >= 25.0:
-                color = "darkgreen"
-                status = "Excellent Potential"
-            elif ws80 >= 18.0 or hist_avg >= 18.0:
-                color = "green"
-                status = "Good Potential"
-            elif ws80 >= 12.0 or hist_avg >= 12.0:
-                color = "orange"
-                status = "Moderate Potential"
-            else:
-                color = "gray"
-                status = "Sub-optimal Potential"
-                
-            folium.Marker(
-                [site['lat'], site['lon']], 
-                icon=folium.Icon(color=color, icon="cloud"),
-                popup=f"<b>Wind Potential: {status}</b><br>5-Yr Hist Avg (10m): {hist_avg} km/h<br>Live 80m Wind: {ws80} km/h<br>Live 10m Wind: {ws10} km/h"
-            ).add_to(wind_sites)
-    else:
-        # Fallback if API fails
-        fallback_r = random.Random("wind_fallback")
-        for _ in range(3):
-            w_lat = fallback_r.uniform(-60.0, 75.0)
-            w_lon = fallback_r.uniform(-180.0, 180.0)
-            folium.Marker(
-                [w_lat, w_lon], 
-                icon=folium.Icon(color="gray", icon="cloud"),
-                popup="Wind data unavailable"
-            ).add_to(wind_sites)
+        if regional_wind_data:
+            for site in regional_wind_data:
+                ws80 = site['ws80']
+                ws10 = site['ws10']
+                hist_avg = site.get('hist_avg', 0)
 
-    m.add_child(wind_sites)
+                if ws80 >= 25.0 or hist_avg >= 25.0:
+                    color = "darkgreen"
+                    status = "Excellent Potential"
+                elif ws80 >= 18.0 or hist_avg >= 18.0:
+                    color = "green"
+                    status = "Good Potential"
+                elif ws80 >= 12.0 or hist_avg >= 12.0:
+                    color = "orange"
+                    status = "Moderate Potential"
+                else:
+                    color = "gray"
+                    status = "Sub-optimal Potential"
 
-    # Add Layer Control
+                folium.Marker(
+                    [site['lat'], site['lon']],
+                    icon=folium.Icon(color=color, icon="cloud"),
+                    popup=f"<b>Wind Potential: {status}</b><br>5-Yr Hist Avg (10m): {hist_avg} km/h<br>Live 80m Wind: {ws80} km/h<br>Live 10m Wind: {ws10} km/h"
+                ).add_to(wind_sites)
+        else:
+            st.warning("Live wind site data is temporarily unavailable from Open-Meteo.")
+
+        m.add_child(wind_sites)
+
+    # Fullscreen, Layer Control & collapsed MiniMap for uncluttered roof tracing
+    Fullscreen(position='topright').add_to(m)
     folium.LayerControl(position='topright').add_to(m)
-
-    # Add MiniMap implementation
-    minimap = MiniMap(toggle_display=True, position='bottomright')
+    minimap = MiniMap(toggle_display=True, position='bottomright', minimized=True)
     m.add_child(minimap)
 
-    # Add marker for base location search
+    # Base location marker
     folium.Marker(
-        [DEFAULT_LAT, DEFAULT_LON], 
-        popup="Searched Area", 
+        [DEFAULT_LAT, DEFAULT_LON],
+        popup="Searched Location",
         icon=folium.Icon(color="red", icon="info-sign")
     ).add_to(m)
 
+    solar_shape_style = {'color': '#f59e0b', 'fillColor': '#fbbf24', 'fillOpacity': 0.35, 'weight': 2}
     draw = Draw(
         export=True,
         draw_options={
             'polyline': False,
-            'polygon': True,
-            'circle': True,
-            'rectangle': True,
+            'polygon': {'allowIntersection': False, 'showArea': True, 'shapeOptions': solar_shape_style},
+            'circle': {'showArea': True, 'shapeOptions': solar_shape_style},
+            'rectangle': {'showArea': True, 'shapeOptions': solar_shape_style},
             'marker': False,
             'circlemarker': False,
-        }
+        },
+        edit_options={'edit': True, 'remove': True},
     )
     m.add_child(draw)
 
-    # Render map
-    st_data = st_folium(m, use_container_width=True, height=500, returned_objects=["last_active_drawing", "last_clicked"], key="solar_map")
-        
-    # Extract data from drawn polygon or clicked point
-    if st_data and st_data.get("last_active_drawing"):
-        geometry = st_data["last_active_drawing"]["geometry"]
-        if geometry["type"] == "Polygon":
-            coords = geometry["coordinates"][0]
-            x = [c[0] for c in coords]
-            y = [c[1] for c in coords]
-            
-            # Using Shoelace formula on Lat/Lon degrees, converted roughly to meters
-            lat_m = [lat_deg * 111320 for lat_deg in y]
-            lon_m = [lon_deg * 111320 * math.cos(math.radians(DEFAULT_LAT)) for lon_deg in x]
-            
-            poly_area = 0.5 * abs(sum(x0*y1 - x1*y0 for x0, y1, x1, y0 in zip(lon_m, lat_m[1:] + [lat_m[0]], lon_m[1:] + [lon_m[0]], lat_m)))
-            
-            if poly_area > 0:
-                area = poly_area
-                lat = sum(y) / len(y)
-                lon = sum(x) / len(x)
-                st.success(f"✅ Drawn Area Detected: **{area:.2f} sq.m** at Lat: {lat:.4f}, Lon: {lon:.4f}")
-            else:
-                st.warning("⚠️ Please draw a valid polygon over your roof.")
-                
-        elif geometry["type"] == "Point":
-            props = st_data["last_active_drawing"].get("properties", {})
-            if "radius" in props:
-                radius_m = props["radius"]
-                poly_area = math.pi * (radius_m ** 2)
-                area = poly_area
-                coords = geometry["coordinates"]
-                lat = coords[1]
-                lon = coords[0]
-                st.success(f"✅ Circular Area Detected: **{area:.2f} sq.m** at Lat: {lat:.4f}, Lon: {lon:.4f}")
-                
+    # Render map (do not subscribe to bounds/center/zoom to avoid reruns while panning)
+    st_data = st_folium(
+        m,
+        use_container_width=True,
+        height=520,
+        returned_objects=["last_active_drawing", "all_drawings", "last_clicked"],
+        key="solar_map",
+    )
+
+    # Exact WGS84 geodesic area calculation across all drawn roof sections
+    all_drawings = st_data.get("all_drawings") if st_data else None
+    last_drawing = st_data.get("last_active_drawing") if st_data else None
+    features_to_measure = []
+    if isinstance(all_drawings, list):
+        features_to_measure = all_drawings
+    elif last_drawing:
+        features_to_measure = [last_drawing]
+
+    measured_shapes = []
+    for feat in features_to_measure:
+        f_area, f_lat, f_lon = geojson_feature_area_and_centroid(feat)
+        if f_area > 0:
+            measured_shapes.append((f_area, f_lat, f_lon))
+
+    if measured_shapes:
+        total_area_sqm = sum(s[0] for s in measured_shapes)
+        lat = sum(s[1] * s[0] for s in measured_shapes) / total_area_sqm
+        lon = sum(s[2] * s[0] for s in measured_shapes) / total_area_sqm
+        area = total_area_sqm
+        area_sqft = sqm_to_sqft(area)
+        area_source = "drawn"
+        shape_count = len(measured_shapes)
     elif st_data and st_data.get("last_clicked"):
         lat = st_data["last_clicked"]["lat"]
         lon = st_data["last_clicked"]["lng"]
-        area = get_estimated_area(lat, lon)
-        st.success(f"✅ Location manually pinned at: **Lat {lat:.4f}, Lon {lon:.4f}** (Auto-estimated area: {area} sq.m)")
-        
-    st.info(f"📍 **Site:** Lat {lat:.4f} | Lon {lon:.4f} — 📏 **Area:** {area:.2f} sq.m", icon="📍")
+        area_sqft = DEFAULT_AREA_SQFT
+        area = DEFAULT_AREA_SQM
+        area_source = "clicked"
+
+    auto_capacity_kw = calculate_capacity_from_sqft(area_sqft)
+    practical_kw = math.floor(auto_capacity_kw) if auto_capacity_kw >= 1.0 else round(math.floor(auto_capacity_kw * 2) / 2, 1)
+
+    if area_source == "drawn":
+        sections_note = f" across **{shape_count} selected roof sections**" if shape_count > 1 else ""
+        st.success(
+            f"✅ Exact Geodesic Area{sections_note}: **{area_sqft:,.2f} sq.ft** ({area:,.2f} sq.m) → "
+            f"Recommended Solar Plant: **{auto_capacity_kw:.2f} kW** "
+            f"(at {REFERENCE_CAPACITY_KW:.0f} kW / {REFERENCE_AREA_SQFT:.0f} sq.ft)"
+        )
+    elif area_source == "clicked":
+        st.info(
+            f"📍 Location pinned at **Lat {lat:.4f}, Lon {lon:.4f}**. Showing reference **{area_sqft:.0f} sq.ft = "
+            f"{auto_capacity_kw:.2f} kW** — draw a Polygon, Rectangle, or Circle around your roof for exact area."
+        )
+    else:
+        st.info(
+            f"📍 Default site: **Lat {lat:.4f}, Lon {lon:.4f}**. Showing reference **{area_sqft:.0f} sq.ft = "
+            f"{auto_capacity_kw:.2f} kW** — trace your roof on the map to auto-calculate exact area & plant size."
+        )
+
+    sc1, sc2, sc3, sc4 = st.columns(4)
+    sc1.metric("Selected Area (sq.ft)", f"{area_sqft:,.2f} sq.ft")
+    sc2.metric("Selected Area (sq.m)", f"{area:,.2f} sq.m")
+    sc3.metric(
+        "Max Solar Plant Size",
+        f"{auto_capacity_kw:.2f} kW",
+        help=f"Exact formula: area (sq.ft) × {REFERENCE_CAPACITY_KW:.0f} / {REFERENCE_AREA_SQFT:.0f} ({SQFT_PER_KW:.2f} sq.ft per kW)"
+    )
+    sc4.metric(
+        "Standard Practical Size",
+        f"{practical_kw:.1f} kW" if practical_kw < 1.0 else f"{int(practical_kw)} kW",
+        help="Conservative rounded-down standard plant size that fits within the selected area."
+    )
 
 st.sidebar.write("---")
 st.sidebar.subheader("☀️ Solar System")
+st.sidebar.caption(f"Sizing rule: **{REFERENCE_CAPACITY_KW:.0f} kW = {REFERENCE_AREA_SQFT:.0f} sq.ft** ({SQFT_PER_KW:.2f} sq.ft/kW)")
 size_choice = st.sidebar.radio("Size By:", ["Rooftop Area", "Custom Capacity (kW)"])
 
 if size_choice == "Custom Capacity (kW)":
-    # Using new 22% efficiency: 1 kW requires approx 4.54 sq.m
-    default_cap = round(area * 0.22, 1) if area >= 1.0 else 1.0
-    capacity_kw = st.sidebar.number_input("System Capacity (kW)", value=float(default_cap), min_value=0.1, step=0.5)
-    area = capacity_kw / 0.22
+    default_cap = round(calculate_capacity_from_sqft(area_sqft), 2) if area_sqft >= 10.0 else REFERENCE_CAPACITY_KW
+    capacity_kw = st.sidebar.number_input("System Capacity (kW)", value=float(max(0.1, default_cap)), min_value=0.1, step=0.5)
+    area_sqft = calculate_required_area_sqft(capacity_kw)
+    area = sqft_to_sqm(area_sqft)
+    st.sidebar.caption(f"Required roof area: **{area_sqft:,.2f} sq.ft** ({area:,.2f} sq.m)")
 else:
-    capacity_kw = calculate_capacity(area)
+    capacity_kw = calculate_capacity_from_sqft(area_sqft)
+    st.sidebar.caption(f"Auto capacity: **{capacity_kw:.2f} kW** from **{area_sqft:,.2f} sq.ft**")
 
 st.sidebar.write("---")
 st.sidebar.subheader("💨 Wind Turbine")
@@ -541,7 +621,8 @@ with tab1:
 
     st.markdown("### Solar Parameter Report")
     ds_params = [
-        "Latitude", "Longitude", "Rooftop Area (sq.m)", "System Capacity (kW)", 
+        "Latitude", "Longitude", "Rooftop Area (sq.ft)", "Rooftop Area (sq.m)",
+        "Sizing Basis", "System Capacity (kW)", 
         "Solar Irradiance (kWh/m²/day)", "Math Model: Daily Energy (kWh)", 
         "Math Model: Monthly Energy (kWh)", "Math Model: Yearly Energy (kWh)", 
         "AI Prediction: Daily Energy (kWh)", "AI Prediction: Monthly Energy (kWh)", 
@@ -550,7 +631,9 @@ with tab1:
         "Estimated Payback Period (Years)"
     ]
     ds_values = [
-        f"{lat:.4f}", f"{lon:.4f}", f"{area:.2f}", f"{capacity_kw:.2f}", 
+        f"{lat:.4f}", f"{lon:.4f}", f"{area_sqft:,.2f}", f"{area:,.2f}",
+        f"{REFERENCE_CAPACITY_KW:.0f} kW per {REFERENCE_AREA_SQFT:.0f} sq.ft ({SQFT_PER_KW:.2f} sq.ft/kW)",
+        f"{capacity_kw:.2f}", 
         f"{irradiance:.2f}", f"{daily_energy:.2f}", f"{monthly_energy:.2f}", 
         f"{yearly_energy:.2f}", f"{ml_daily_energy:.2f}", f"{ml_daily_energy * 30.41:.2f}", 
         f"{ml_daily_energy * 365.25:.2f}", f"{total_cost:,.0f}", f"{monthly_sav:,.2f}", 
@@ -611,11 +694,11 @@ with tab1:
             with htab1:
                 fig_hist1 = px.bar(hist_data, x="Year", y="Actual_Generation_kWh", title=f"Yearly Generation (kWh) for a {capacity_kw:.2f} kW System", text_auto='.0f')
                 fig_hist1.update_layout(xaxis_type='category')
-                st.plotly_chart(fig_hist1, use_container_width=True)
+                st.plotly_chart(fig_hist1, width="stretch")
             with htab2:
                 fig_hist2 = px.bar(hist_data, x="Year", y="Baseline_1kW_Generation_kWh", title="Yearly Generation (kWh) for a 1 kW System", text_auto='.0f')
                 fig_hist2.update_layout(xaxis_type='category')
-                st.plotly_chart(fig_hist2, use_container_width=True)
+                st.plotly_chart(fig_hist2, width="stretch")
 
 with tab2:
     st.markdown("### 💨 Wind Energy System")
@@ -650,7 +733,8 @@ Krishna GeoSolar AI – Complete Physical & Financial Datasheet
 1. LOCATION DETAILS
 - Latitude: {lat:.4f}
 - Longitude: {lon:.4f}
-- Rooftop Area: {area:.2f} sq.m
+- Rooftop Area: {area_sqft:,.2f} sq.ft ({area:,.2f} sq.m)
+- Sizing Basis: {REFERENCE_CAPACITY_KW:.0f} kW per {REFERENCE_AREA_SQFT:.0f} sq.ft ({SQFT_PER_KW:.2f} sq.ft/kW)
 - Solar Irradiance: {irradiance:.2f} kWh/m²/day
 
 2. SYSTEM SPECIFICATIONS

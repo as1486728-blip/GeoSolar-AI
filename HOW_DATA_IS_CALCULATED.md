@@ -6,14 +6,14 @@ Yeh file detail me explain karti hai ki SunMap AI application me data (jaise Sol
 
 ## 1. Solar System Capacity (Kitne kW ka system lagega?)
 
-**File:** `utils.py -> calculate_capacity(area_sqm)`
+**File:** `utils.py -> calculate_capacity(area_sqm)` / `calculate_capacity_from_sqft(area_sqft)`
 
 **Logic:**
-Application assume karti hai ki **modern 22% efficiency Mono-PERC solar panels** use kiye ja rahe hain. 
-1 kW (Kilowatt) solar panel setup karne ke liye approximately **4.54 square meters** ki chhat (roof area) chahiye hoti hai. Polygon area exact calculate karne ke liye map par draw kiye gaye coordinates ko **Shoelace Formula** ke through process kiya jaata hai.
+Application standard rooftop sizing rule use karti hai jisme **3 kW solar plant ke liye 220 sq.ft** shadow-free area chahiye hota hai (yani **73.33 sq.ft/kW** ya **~6.81 sq.m/kW**).
+Map par draw kiye gaye polygon, rectangle, ya circle ka exact area **WGS84 geodesic ellipsoidal formula** ke through calculate hota hai (sq.m aur sq.ft dono mein).
 
-*   **Formula:** `Capacity (kW) = Area (sq.m) * 0.22`
-*   **Example:** Agar map par select kiya gaya area 50 sq.m hai, toh system capacity hogi: `50 * 0.22 = 11 kW`.
+*   **Formula:** `Capacity (kW) = Area (sq.ft) × (3 / 220)` (equivalently `Area (sq.m) × 10.7639 × (3 / 220)`)
+*   **Example:** Agar map par select kiya gaya area **220 sq.ft** (`20.44 sq.m`) hai, toh system capacity hogi: `220 × 3 / 220 = 3.00 kW`.
 
 ---
 
